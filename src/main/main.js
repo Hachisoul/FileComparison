@@ -3,8 +3,9 @@
 const path = require('path');
 const fs = require('fs/promises');
 const { app, BrowserWindow, dialog, ipcMain, shell, Menu } = require('electron');
-const { compareSources, pairDetail, compareTexts } = require('../core/compare');
+const { compareSources, pairDetail, compareTexts, applyVisual } = require('../core/compare');
 const { buildCsv } = require('../core/csv');
+const { binaryDiff } = require('../core/binary');
 
 let win = null;
 let lastRun = null; // { left, right, opts, results }
@@ -88,7 +89,7 @@ function buildMenu() {
             type: 'info',
             title: 'About BulkCheck',
             message: `BulkCheck ${app.getVersion()}`,
-            detail: 'Compare two folders, two files, or a set of files, and see which lines differ.\n\nImages and videos are skipped. PDF, Word (.docx) and Excel (.xlsx) are compared by their text.',
+            detail: 'Compare two folders, two files, or a set of files, and see which lines differ.\n\nImages and videos are skipped. PDF, Word (.docx) and Excel (.xlsx) are compared by their text. PDFs can also be compared visually, page by page.',
           }),
         },
       ],
@@ -182,6 +183,31 @@ ipcMain.handle('detail', async (_e, id) => {
   const entry = lastRun.results[id];
   if (!entry) return null;
   return pairDetail(entry, lastRun.opts);
+});
+
+/** Raw bytes of one side of a compared PDF pair, for the Visual view. */
+ipcMain.handle('pdf-bytes', async (_e, id, side) => {
+  const entry = lastRun?.results[id];
+  const file = side === 'left' ? entry?.left : side === 'right' ? entry?.right : null;
+  if (!file || path.extname(file.path).toLowerCase() !== '.pdf') return null;
+  return fs.readFile(file.path);
+});
+
+/** Byte-by-byte comparison of a PDF pair from the last run, for the Binary view. */
+ipcMain.handle('binary-detail', async (_e, id) => {
+  const entry = lastRun?.results[id];
+  if (!entry?.left || !entry?.right) return null;
+  if (path.extname(entry.left.path).toLowerCase() !== '.pdf' || path.extname(entry.right.path).toLowerCase() !== '.pdf') return null;
+  const [a, b] = await Promise.all([fs.readFile(entry.left.path), fs.readFile(entry.right.path)]);
+  return binaryDiff(a, b);
+});
+
+/** Stores the visual check of a PDF pair from the bulk run; returns the updated entry. */
+ipcMain.handle('set-visual', async (_e, id, visual) => {
+  const entry = lastRun?.results[id];
+  if (!entry?.left || !entry?.right || !visual || typeof visual !== 'object') return null;
+  if (path.extname(entry.left.path).toLowerCase() !== '.pdf' || path.extname(entry.right.path).toLowerCase() !== '.pdf') return null;
+  return applyVisual(entry, visual);
 });
 
 ipcMain.handle('export-csv', async () => {

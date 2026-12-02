@@ -20,6 +20,12 @@ const state = {
   running: false,
   mode: 'files', // 'files' | 'paste'
   pasteResult: null,
+  pdfKind: 'visual', // how PDF pairs are shown: 'text' | 'visual' | 'binary'
+  binPlaces: [], // Binary view: elements of each place where bytes differ
+  binIdx: -1,
+  visMode: 'side', // visual view: 'side' | 'difference'
+  visual: null, // the running visual PDF comparison, if any
+  visHasChanges: false,
 };
 
 const FILTERS = [
@@ -164,16 +170,18 @@ async function runCompare() {
     if (!results) return;
     state.results = results;
     $('export').disabled = results.length === 0;
-    const diffCount = results.filter((r) => r.status === 'different').length;
-    const missing = results.filter((r) => r.status.startsWith('only')).length;
-    if (results.length === 0) toast('No files found in these folders.');
-    else if (diffCount === 0 && missing === 0) toast(`All ${results.length} files match.`);
     renderFilters();
     renderList();
     const again = prevName && results.find((r) => r.name === prevName);
     const first = again || results.find((r) => r.status === 'different') || results[0];
     if (first) select(first.id);
     else showEmpty();
+    if ($('optVisual').checked) await checkPdfsVisually(results);
+    if (state.results !== results) return;
+    const diffCount = results.filter((r) => r.status === 'different').length;
+    const missing = results.filter((r) => r.status.startsWith('only')).length;
+    if (results.length === 0) toast('No files found in these folders.');
+    else if (diffCount === 0 && missing === 0) toast(`All ${results.length} files match.`);
   } catch (err) {
     toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 6000);
   } finally {
@@ -247,6 +255,20 @@ function renderList() {
     frag.append(li);
   }
   list.append(frag);
+  updateFilePos();
+}
+
+/** "File 3 / 12" for the file shown, counted in the list as filtered now. */
+function updateFilePos() {
+  const box = $('dPos');
+  if (state.mode !== 'files' || state.selected == null || !state.results[state.selected]) { box.hidden = true; return; }
+  let items = visibleResults();
+  let idx = items.findIndex((r) => r.id === state.selected);
+  if (idx < 0) { items = state.results; idx = state.selected; }
+  box.hidden = false;
+  $('dPosText').textContent = `File ${idx + 1} / ${items.length}`;
+  $('prevFile').disabled = idx <= 0;
+  $('nextFile').disabled = idx >= items.length - 1;
 }
 
 function moveSelection(delta) {
@@ -268,12 +290,150 @@ function showEmpty() {
   $('detailView').hidden = true;
 }
 
+const fmtNum = (n) => n.toLocaleString('en-US');
+const hex2 = (v) => v.toString(16).toUpperCase().padStart(2, '0');
+const hexOff = (n) => `0x${n.toString(16).toUpperCase()}`;
+const asciiOf = (v) => (v >= 32 && v < 127 ? String.fromCharCode(v) : '·');
+
+/** One side of a hex row: 16 hex bytes then their characters, differing bytes marked. */
+function hexSide(bytes, other) {
+  const hex = el('span', 'bin-hex');
+  const txt = el('span', 'bin-txt');
+  for (let i = 0; i < 16; i++) {
+    if (i >= bytes.length) { hex.append(el('span', 'bin-b none', '  ')); txt.append(el('span', 'bin-c none', ' ')); continue; }
+    const diff = bytes[i] !== other[i];
+    hex.append(el('span', `bin-b${diff ? ' x' : ''}`, hex2(bytes[i])));
+    txt.append(el('span', `bin-c${diff ? ' x' : ''}`, asciiOf(bytes[i])));
+  }
+  return [hex, txt];
+}
+
+/** Shows the byte-by-byte comparison of a PDF pair. */
+async function showBinary(id, token) {
+  clearDetail('Comparing bytes…');
+  state.binPlaces = [];
+  state.binIdx = -1;
+  let d;
+  try {
+    d = await api.binaryDetail(id);
+  } catch (err) {
+    if (token === detailToken) clearDetail(`Could not read the files: ${err.message}`);
+    return;
+  }
+  if (token !== detailToken) return;
+  if (!d) return clearDetail('Could not read the files.');
+  const box = el('div', 'bin');
+  const sum = el('div', 'bin-sum');
+  const add = (label, a, b, cls) => {
+    sum.append(el('div', 'bin-k', label), el('div', `bin-v ${cls || ''}`, a), el('div', `bin-v ${cls || ''}`, b));
+  };
+  add('', 'A', 'B', 'bin-head');
+  add('Size', `${fmtNum(d.sizeA)} bytes`, `${fmtNum(d.sizeB)} bytes`);
+  add('SHA-256', d.sha256A, d.sha256B, `mono ${d.sha256A === d.sha256B ? 'same' : 'differs'}`);
+  box.append(sum);
+  let verdict;
+  if (d.identical) verdict = 'The two files are exactly the same, byte for byte.';
+  else {
+    verdict = `Bytes differ: ${fmtNum(d.diffBytes)} byte${d.diffBytes === 1 ? '' : 's'} in ${fmtNum(d.placeCount)} place${d.placeCount === 1 ? '' : 's'}, first at byte ${fmtNum(d.firstDiff)} (${hexOff(d.firstDiff)}).`;
+    if (d.sizeA !== d.sizeB) verdict += ` B is ${fmtNum(Math.abs(d.sizeB - d.sizeA))} bytes ${d.sizeB > d.sizeA ? 'larger' : 'smaller'}.`;
+  }
+  box.append(el('div', `bin-verdict ${d.identical ? 'same' : 'differs'}`, verdict));
+  if (!d.identical) {
+    box.append(el('div', 'bin-hint', 'Bytes are compared position by position. PDFs saved again (even with no visible change) usually differ in their dates, IDs and object positions, so check Text or Visual to see if the content changed.'));
+    d.places.forEach((p, i) => {
+      const sec = el('section', 'bin-place');
+      const title = p.tail
+        ? `Place ${i + 1} · extra bytes at the end of ${d.sizeA > d.sizeB ? 'A' : 'B'}: ${fmtNum(p.start)}–${fmtNum(p.end - 1)}`
+        : `Place ${i + 1} · byte ${fmtNum(p.start)}${p.end - p.start > 1 ? `–${fmtNum(p.end - 1)}` : ''} (${hexOff(p.start)})`;
+      sec.append(el('div', 'bin-place-head', title));
+      const grid = el('div', 'bin-grid');
+      grid.append(el('span', 'bin-off h', 'Offset'), el('span', 'h', 'A'), el('span', 'h', ''), el('span', 'h', 'B'), el('span', 'h', ''));
+      for (const row of p.rows) {
+        grid.append(el('span', 'bin-off', row.off.toString(16).toUpperCase().padStart(8, '0')), ...hexSide(row.a, row.b), ...hexSide(row.b, row.a));
+      }
+      sec.append(grid);
+      if (p.more) sec.append(el('div', 'bin-more', `… ${fmtNum(p.more)} more row${p.more === 1 ? '' : 's'} in this place`));
+      box.append(sec);
+      state.binPlaces.push(sec);
+    });
+    if (d.placeCount > d.places.length) box.append(el('div', 'note', `Showing the first ${fmtNum(d.places.length)} of ${fmtNum(d.placeCount)} places.`));
+  }
+  const diff = $('diff');
+  diff.classList.add('binary');
+  diff.replaceChildren(box);
+  diff.scrollTop = 0;
+  updateNav();
+}
+
+function stopVisual() {
+  if (state.visual) state.visual.destroy();
+  state.visual = null;
+  state.visHasChanges = false;
+  $('diff').classList.remove('visual', 'binary');
+  state.binPlaces = [];
+}
+
+const isPdf = (p) => typeof p === 'string' && /\.pdf$/i.test(p);
+
+function isPdfPair(r) {
+  return !!(r.left && r.right && isPdf(r.left.path) && isPdf(r.right.path) && (r.status === 'different' || r.status === 'identical'));
+}
+
+function updateKindButtons() {
+  $('kindText').classList.toggle('active', state.pdfKind === 'text');
+  $('kindVisual').classList.toggle('active', state.pdfKind === 'visual');
+  $('kindBinary').classList.toggle('active', state.pdfKind === 'binary');
+  $('visSide').classList.toggle('active', state.visMode === 'side');
+  $('visDiff').classList.toggle('active', state.visMode === 'difference');
+}
+
+/** Shows the visual (page picture) comparison of a PDF pair. */
+async function showVisual(r, id, token) {
+  if (r.status === 'identical' && r.message === 'Files are identical') {
+    return clearDetail('The two PDF files are exactly the same, byte for byte.');
+  }
+  clearDetail('Opening the PDFs…');
+  const summary = el('span', 'vis-summary');
+  $('dSub').append(summary);
+  try {
+    const [a, b] = await Promise.all([api.pdfBytes(id, 'left'), api.pdfBytes(id, 'right')]);
+    const { VisualSession } = await import('./pdfvisual.js');
+    if (token !== detailToken) return;
+    if (!a || !b) return clearDetail('Could not read the PDF files.');
+    $('diff').classList.add('visual');
+    const session = new VisualSession($('diff'), a, b, {
+      changesOnly: state.view === 'changes',
+      mode: state.visMode,
+      onSummary: (text, { changed }) => {
+        if (state.visual !== session) return;
+        summary.textContent = `· ${text}`;
+        state.visHasChanges = changed > 0;
+        updateNav();
+      },
+    });
+    state.visual = session;
+    await session.start();
+  } catch (err) {
+    if (token === detailToken) {
+      stopVisual();
+      clearDetail(`Could not draw the PDF pages: ${err.message}`);
+    }
+  }
+}
+
 function clearDetail(message) {
   state.rows = [];
   state.display = [];
   state.blocks = [];
   $('diff').replaceChildren(el('div', 'note', message));
   updateNav();
+}
+
+/** Status badge and message for the detail header. */
+function headStatus(r) {
+  const badge = el('span', `badge s-${r.status}`);
+  badge.append(el('span', `dot s-${r.status.startsWith('only') ? 'only' : r.status}`), el('span', null, STATUS_TEXT[r.status]));
+  return [badge, el('span', 'd-msg', r.message)];
 }
 
 let detailToken = 0;
@@ -284,14 +444,13 @@ async function select(id) {
   if (sel) sel.scrollIntoView({ block: 'nearest' });
 
   const r = state.results[id];
+  stopVisual();
+  updateFilePos();
   $('empty').hidden = true;
   $('detailView').hidden = false;
   $('dName').textContent = r.name;
   const sub = $('dSub');
-  sub.replaceChildren();
-  const badge = el('span', `badge s-${r.status}`);
-  badge.append(el('span', `dot s-${r.status.startsWith('only') ? 'only' : r.status}`), el('span', null, STATUS_TEXT[r.status]));
-  sub.append(badge, el('span', null, r.message));
+  sub.replaceChildren(...headStatus(r));
   if (r.format) sub.append(el('span', null, `· ${r.format}`));
   if (r.left && r.right) sub.append(el('span', null, `· ${fmtSize(r.left.size)} → ${fmtSize(r.right.size)}`));
   if (r.approximate) sub.append(el('span', null, '· very different files, lines compared in order'));
@@ -302,8 +461,18 @@ async function select(id) {
   const canDiff = r.left && r.right && !r.binary && (r.status === 'different' || r.status === 'identical');
   $('viewChanges').disabled = !canDiff;
   $('viewFull').disabled = !canDiff;
+  const pdf = isPdfPair(r);
+  $('kindSeg').hidden = !pdf;
+  $('visModeSeg').hidden = !(pdf && state.pdfKind === 'visual');
+  updateKindButtons();
   if (!canDiff) return clearDetail(r.message);
-  if (r.status === 'identical' && state.view === 'changes') {
+  const binary = pdf && state.pdfKind === 'binary';
+  $('viewChanges').disabled = !canDiff || binary;
+  $('viewFull').disabled = !canDiff || binary;
+  if (pdf && state.pdfKind === 'visual') return showVisual(r, id, ++detailToken);
+  if (binary) return showBinary(id, ++detailToken);
+  if ((r.textStatus || r.status) === 'identical' && state.view === 'changes') {
+    if (r.textStatus) return clearDetail('The text is the same. Switch to “Visual” to see how the pages differ, or “Full file” to view the text.');
     return clearDetail(`${r.message}. Switch to “Full file” to view the content.`);
   }
 
@@ -451,12 +620,23 @@ function countBlocks() {
 }
 
 function updateNav() {
-  const none = !state.totalBlocks || !state.blocks.length;
+  const binary = $('diff').classList.contains('binary');
+  const none = binary ? !state.binPlaces.length : state.visual ? !state.visHasChanges : (!state.totalBlocks || !state.blocks.length);
   $('prevChange').disabled = none;
   $('nextChange').disabled = none;
 }
 
 function jump(delta) {
+  if (state.visual) { state.visual.jump(delta); return; }
+  if ($('diff').classList.contains('binary')) {
+    const places = state.binPlaces;
+    if (!places.length) return;
+    places[state.binIdx]?.classList.remove('focus');
+    state.binIdx = (state.binIdx + delta + places.length) % places.length;
+    places[state.binIdx].classList.add('focus');
+    $('diff').scrollTop = places[state.binIdx].offsetTop - 8;
+    return;
+  }
   if (!state.blocks.length) return;
   let next = state.blockIdx + delta;
   // Render further if the next change has not been drawn yet.
@@ -496,12 +676,62 @@ function updatePasteCounts() {
   if (state.mode === 'paste') $('compare').disabled = state.running || (!$('pasteA').value && !$('pasteB').value);
 }
 
+/**
+ * Bulk visual check: draws the pages of every PDF pair and compares how they
+ * look, then updates each entry's status and message.
+ */
+async function checkPdfsVisually(results) {
+  const todo = results.filter((r) => isPdfPair(r) && r.message !== 'Files are identical');
+  if (!todo.length) return;
+  const { checkPdfs } = await import('./pdfvisual.js');
+  const runResults = state.results;
+  const stale = () => state.results !== runResults;
+  $('compare').textContent = 'Checking PDFs…';
+  $('progress').hidden = false;
+  let found = 0;
+  for (let i = 0; i < todo.length; i++) {
+    const r = todo[i];
+    const show = (page, pages) => {
+      $('progressFill').style.width = `${((i + (pages ? page / pages : 0)) / todo.length) * 100}%`;
+      $('progressText').textContent = `Checking PDF pages: file ${i + 1} of ${todo.length}${pages ? `, page ${page} of ${pages}` : ''}`;
+    };
+    show(0, 0);
+    let visual;
+    try {
+      const [a, b] = await Promise.all([api.pdfBytes(r.id, 'left'), api.pdfBytes(r.id, 'right')]);
+      if (stale()) return;
+      visual = (a && b) ? await checkPdfs(a, b, { onPage: show, cancelled: stale }) : { error: 'could not read the files' };
+    } catch (err) {
+      visual = { error: err.message || String(err) };
+    }
+    if (stale() || !visual) return;
+    const updated = await api.setVisual(r.id, visual);
+    if (stale() || !updated) continue;
+    Object.assign(r, updated);
+    if (updated.visual?.changed?.length) found++;
+    renderFilters();
+    renderList();
+    if (state.selected === r.id && state.mode === 'files') {
+      const sub = $('dSub');
+      sub.querySelector('.badge')?.remove();
+      sub.querySelector('.d-msg')?.remove();
+      sub.prepend(...headStatus(r));
+    }
+  }
+  $('progressFill').style.width = '100%';
+  $('progressText').textContent = found
+    ? `${found} of ${todo.length} PDF${todo.length === 1 ? '' : 's'} look different`
+    : `All ${todo.length} PDF${todo.length === 1 ? '' : 's'} look the same`;
+  await new Promise((res) => setTimeout(res, 1500));
+}
+
 function setMode(mode) {
   state.mode = mode;
   document.body.classList.toggle('paste-mode', mode === 'paste');
   $('modeFiles').classList.toggle('active', mode === 'files');
   $('modePaste').classList.toggle('active', mode === 'paste');
   if (mode === 'paste') {
+    stopVisual();
     updatePasteCounts();
     if (state.pasteResult) showPasteResult();
     else $('detailView').hidden = true;
@@ -535,6 +765,9 @@ function showPasteResult() {
   const status = changed === 0 ? 'identical' : 'different';
   $('detailView').hidden = false;
   $('dName').textContent = 'Pasted text';
+  $('dPos').hidden = true;
+  $('kindSeg').hidden = true;
+  $('visModeSeg').hidden = true;
   const sub = $('dSub');
   sub.replaceChildren();
   const badge = el('span', `badge s-${status}`);
@@ -595,13 +828,28 @@ $('compare').addEventListener('click', runCompare);
 $('export').addEventListener('click', exportCsv);
 $('viewChanges').addEventListener('click', () => setView('changes'));
 $('viewFull').addEventListener('click', () => setView('full'));
+function setPdfKind(kind) {
+  state.pdfKind = kind;
+  if (state.selected != null) select(state.selected);
+}
+function setVisMode(mode) {
+  state.visMode = mode;
+  if (state.selected != null) select(state.selected);
+}
+$('prevFile').addEventListener('click', () => moveSelection(-1));
+$('nextFile').addEventListener('click', () => moveSelection(1));
+$('kindText').addEventListener('click', () => setPdfKind('text'));
+$('kindVisual').addEventListener('click', () => setPdfKind('visual'));
+$('kindBinary').addEventListener('click', () => setPdfKind('binary'));
+$('visSide').addEventListener('click', () => setVisMode('side'));
+$('visDiff').addEventListener('click', () => setVisMode('difference'));
 $('prevChange').addEventListener('click', () => jump(-1));
 $('nextChange').addEventListener('click', () => jump(1));
 $('search').addEventListener('input', (e) => {
   state.query = e.target.value;
   renderList();
 });
-for (const id of ['optWs', 'optCase', 'optHeader', 'optRecursive']) {
+for (const id of ['optWs', 'optCase', 'optHeader', 'optRecursive', 'optVisual']) {
   $(id).addEventListener('change', () => {
     if (state.mode === 'paste') { if (state.pasteResult) runPasteCompare(); }
     else if (state.results.length) runCompare();
