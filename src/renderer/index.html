@@ -74,7 +74,7 @@
         <h2>Compare folders or files</h2>
         <p>For each side, choose a <b>Folder</b> or one or more <b>Files</b> (or drag them in), then press <b>Compare</b>.</p>
         <p class="muted">Two folders: files with the same name are paired up.<br>One file on each side: the two files are compared, even if their names differ.<br>Files against a folder: each file is checked against the same-named file in the folder.</p>
-        <p class="muted">Works with text, code, CSV, JSON, XML, logs, PDF, Word (.docx) and Excel (.xlsx). Other files are checked byte for byte.</p>
+        <p class="muted">Works with text, code, CSV, JSON, XML, logs, PDF, Word (.docx) and Excel (.xlsx). PDFs can also be compared by how the pages look (Visual). Other files are checked byte for byte.</p>
       </div>
 
       <div class="detail-view" id="detailView" hidden>
@@ -84,6 +84,14 @@
             <div class="detail-sub" id="dSub"></div>
           </div>
           <div class="detail-tools">
+            <div class="seg" id="kindSeg" role="group" aria-label="Compare PDF by" hidden>
+              <button id="kindText" title="Compare the words in the PDF">Text</button>
+              <button id="kindVisual" title="Compare how the pages look">Visual</button>
+            </div>
+            <div class="seg" id="visModeSeg" role="group" aria-label="Visual view" hidden>
+              <button id="visSide" title="Page A and page B next to each other, changed areas boxed in red">Side by side</button>
+              <button id="visDiff" title="One picture: only in A in red, only in B in green">Difference</button>
+            </div>
             <div class="seg" role="group" aria-label="View">
               <button id="viewChanges" class="active">Changes only</button>
               <button id="viewFull">Full file</button>

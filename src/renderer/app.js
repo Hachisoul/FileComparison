@@ -20,6 +20,10 @@ const state = {
   running: false,
   mode: 'files', // 'files' | 'paste'
   pasteResult: null,
+  pdfKind: 'visual', // how PDF pairs are shown: 'text' | 'visual'
+  visMode: 'side', // visual view: 'side' | 'difference'
+  visual: null, // the running visual PDF comparison, if any
+  visHasChanges: false,
 };
 
 const FILTERS = [
@@ -268,6 +272,60 @@ function showEmpty() {
   $('detailView').hidden = true;
 }
 
+function stopVisual() {
+  if (state.visual) state.visual.destroy();
+  state.visual = null;
+  state.visHasChanges = false;
+  $('diff').classList.remove('visual');
+}
+
+const isPdf = (p) => typeof p === 'string' && /\.pdf$/i.test(p);
+
+function isPdfPair(r) {
+  return !!(r.left && r.right && isPdf(r.left.path) && isPdf(r.right.path) && (r.status === 'different' || r.status === 'identical'));
+}
+
+function updateKindButtons() {
+  $('kindText').classList.toggle('active', state.pdfKind === 'text');
+  $('kindVisual').classList.toggle('active', state.pdfKind === 'visual');
+  $('visSide').classList.toggle('active', state.visMode === 'side');
+  $('visDiff').classList.toggle('active', state.visMode === 'difference');
+}
+
+/** Shows the visual (page picture) comparison of a PDF pair. */
+async function showVisual(r, id, token) {
+  if (r.status === 'identical' && r.message === 'Files are identical') {
+    return clearDetail('The two PDF files are exactly the same, byte for byte.');
+  }
+  clearDetail('Opening the PDFs…');
+  const summary = el('span', 'vis-summary');
+  $('dSub').append(summary);
+  try {
+    const [a, b] = await Promise.all([api.pdfBytes(id, 'left'), api.pdfBytes(id, 'right')]);
+    const { VisualSession } = await import('./pdfvisual.js');
+    if (token !== detailToken) return;
+    if (!a || !b) return clearDetail('Could not read the PDF files.');
+    $('diff').classList.add('visual');
+    const session = new VisualSession($('diff'), a, b, {
+      changesOnly: state.view === 'changes',
+      mode: state.visMode,
+      onSummary: (text, { changed }) => {
+        if (state.visual !== session) return;
+        summary.textContent = `· ${text}`;
+        state.visHasChanges = changed > 0;
+        updateNav();
+      },
+    });
+    state.visual = session;
+    await session.start();
+  } catch (err) {
+    if (token === detailToken) {
+      stopVisual();
+      clearDetail(`Could not draw the PDF pages: ${err.message}`);
+    }
+  }
+}
+
 function clearDetail(message) {
   state.rows = [];
   state.display = [];
@@ -284,6 +342,7 @@ async function select(id) {
   if (sel) sel.scrollIntoView({ block: 'nearest' });
 
   const r = state.results[id];
+  stopVisual();
   $('empty').hidden = true;
   $('detailView').hidden = false;
   $('dName').textContent = r.name;
@@ -302,7 +361,12 @@ async function select(id) {
   const canDiff = r.left && r.right && !r.binary && (r.status === 'different' || r.status === 'identical');
   $('viewChanges').disabled = !canDiff;
   $('viewFull').disabled = !canDiff;
+  const pdf = isPdfPair(r);
+  $('kindSeg').hidden = !pdf;
+  $('visModeSeg').hidden = !(pdf && state.pdfKind === 'visual');
+  updateKindButtons();
   if (!canDiff) return clearDetail(r.message);
+  if (pdf && state.pdfKind === 'visual') return showVisual(r, id, ++detailToken);
   if (r.status === 'identical' && state.view === 'changes') {
     return clearDetail(`${r.message}. Switch to “Full file” to view the content.`);
   }
@@ -451,12 +515,13 @@ function countBlocks() {
 }
 
 function updateNav() {
-  const none = !state.totalBlocks || !state.blocks.length;
+  const none = state.visual ? !state.visHasChanges : (!state.totalBlocks || !state.blocks.length);
   $('prevChange').disabled = none;
   $('nextChange').disabled = none;
 }
 
 function jump(delta) {
+  if (state.visual) { state.visual.jump(delta); return; }
   if (!state.blocks.length) return;
   let next = state.blockIdx + delta;
   // Render further if the next change has not been drawn yet.
@@ -502,6 +567,7 @@ function setMode(mode) {
   $('modeFiles').classList.toggle('active', mode === 'files');
   $('modePaste').classList.toggle('active', mode === 'paste');
   if (mode === 'paste') {
+    stopVisual();
     updatePasteCounts();
     if (state.pasteResult) showPasteResult();
     else $('detailView').hidden = true;
@@ -535,6 +601,8 @@ function showPasteResult() {
   const status = changed === 0 ? 'identical' : 'different';
   $('detailView').hidden = false;
   $('dName').textContent = 'Pasted text';
+  $('kindSeg').hidden = true;
+  $('visModeSeg').hidden = true;
   const sub = $('dSub');
   sub.replaceChildren();
   const badge = el('span', `badge s-${status}`);
@@ -595,6 +663,18 @@ $('compare').addEventListener('click', runCompare);
 $('export').addEventListener('click', exportCsv);
 $('viewChanges').addEventListener('click', () => setView('changes'));
 $('viewFull').addEventListener('click', () => setView('full'));
+function setPdfKind(kind) {
+  state.pdfKind = kind;
+  if (state.selected != null) select(state.selected);
+}
+function setVisMode(mode) {
+  state.visMode = mode;
+  if (state.selected != null) select(state.selected);
+}
+$('kindText').addEventListener('click', () => setPdfKind('text'));
+$('kindVisual').addEventListener('click', () => setPdfKind('visual'));
+$('visSide').addEventListener('click', () => setVisMode('side'));
+$('visDiff').addEventListener('click', () => setVisMode('difference'));
 $('prevChange').addEventListener('click', () => jump(-1));
 $('nextChange').addEventListener('click', () => jump(1));
 $('search').addEventListener('input', (e) => {

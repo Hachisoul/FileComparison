@@ -88,7 +88,7 @@ function buildMenu() {
             type: 'info',
             title: 'About BulkCheck',
             message: `BulkCheck ${app.getVersion()}`,
-            detail: 'Compare two folders, two files, or a set of files, and see which lines differ.\n\nImages and videos are skipped. PDF, Word (.docx) and Excel (.xlsx) are compared by their text.',
+            detail: 'Compare two folders, two files, or a set of files, and see which lines differ.\n\nImages and videos are skipped. PDF, Word (.docx) and Excel (.xlsx) are compared by their text. PDFs can also be compared visually, page by page.',
           }),
         },
       ],
@@ -182,6 +182,14 @@ ipcMain.handle('detail', async (_e, id) => {
   const entry = lastRun.results[id];
   if (!entry) return null;
   return pairDetail(entry, lastRun.opts);
+});
+
+/** Raw bytes of one side of a compared PDF pair, for the Visual view. */
+ipcMain.handle('pdf-bytes', async (_e, id, side) => {
+  const entry = lastRun?.results[id];
+  const file = side === 'left' ? entry?.left : side === 'right' ? entry?.right : null;
+  if (!file || path.extname(file.path).toLowerCase() !== '.pdf') return null;
+  return fs.readFile(file.path);
 });
 
 ipcMain.handle('export-csv', async () => {
