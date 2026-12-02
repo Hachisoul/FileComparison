@@ -191,3 +191,24 @@ test('skipBlankHeader numbers Excel rows from the first row with data', async ()
   const [on] = await compareSources(src(a), src(b), { skipBlankHeader: true });
   assert.equal(on.status, 'identical');
 });
+
+test('applyVisual marks same-text PDFs that look different', () => {
+  const { applyVisual } = require('../src/core/compare');
+  const same = { status: 'identical', message: 'Same content' };
+  applyVisual(same, { pagesA: 3, pagesB: 3, changed: [2] });
+  assert.equal(same.status, 'different');
+  assert.equal(same.message, 'Same text, but page 2 looks different');
+  const ok = { status: 'identical', message: 'Same content' };
+  applyVisual(ok, { pagesA: 3, pagesB: 3, changed: [] });
+  assert.equal(ok.status, 'identical');
+  assert.equal(ok.message, 'Same text and look');
+  const diff = { status: 'different', message: '2 lines differ' };
+  applyVisual(diff, { pagesA: 4, pagesB: 4, changed: [3, 1] });
+  assert.equal(diff.message, '2 lines differ; pages 1, 3 look different');
+  applyVisual(diff, { pagesA: 4, pagesB: 4, changed: [] });
+  assert.equal(diff.status, 'different');
+  assert.equal(diff.message, '2 lines differ; all 4 pages look the same');
+  const bad = { status: 'identical', message: 'Same content' };
+  applyVisual(bad, { error: 'broken' });
+  assert.equal(bad.status, 'identical');
+});

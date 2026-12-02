@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('bulk', {
   compare: (left, right, opts) => ipcRenderer.invoke('compare', left, right, opts),
   detail: (id) => ipcRenderer.invoke('detail', id),
   pdfBytes: (id, side) => ipcRenderer.invoke('pdf-bytes', id, side),
+  setVisual: (id, visual) => ipcRenderer.invoke('set-visual', id, visual),
   compareText: (a, b, opts) => ipcRenderer.invoke('compare-text', a, b, opts),
   exportCsv: () => ipcRenderer.invoke('export-csv'),
   reveal: (p) => ipcRenderer.invoke('open-path', p),

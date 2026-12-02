@@ -153,4 +153,41 @@ function compareTexts(a, b, opts = {}) {
   return res;
 }
 
-module.exports = { compareTexts, compareFolders, compareSources, buildPairs, comparePair, pairDetail };
+function pageList(list, max = 12) {
+  return list.length > max ? `${list.slice(0, max).join(', ')} and ${list.length - max} more` : list.join(', ');
+}
+
+/**
+ * Adds the result of a visual (page picture) check to a compared PDF entry:
+ * `visual` is { pagesA, pagesB, changed: [page numbers] } or { error }.
+ * A PDF with the same text that looks different becomes 'different'.
+ */
+function applyVisual(entry, visual) {
+  if (!entry.textStatus) {
+    entry.textStatus = entry.status;
+    entry.textMessage = entry.message;
+  }
+  const textSame = entry.textStatus === 'identical';
+  let look;
+  if (visual.error) {
+    entry.visual = { error: String(visual.error) };
+    look = `pages could not be checked visually (${entry.visual.error})`;
+    entry.status = entry.textStatus;
+  } else {
+    const changed = (Array.isArray(visual.changed) ? visual.changed : [])
+      .filter((n) => Number.isInteger(n) && n > 0)
+      .sort((a, b) => a - b);
+    const pagesA = Number(visual.pagesA) || 0;
+    const pagesB = Number(visual.pagesB) || 0;
+    entry.visual = { pagesA, pagesB, changed };
+    if (!changed.length) look = pagesA === 1 ? 'the page looks the same' : `all ${pagesA} pages look the same`;
+    else if (changed.length === 1) look = `page ${changed[0]} looks different`;
+    else look = `pages ${pageList(changed)} look different`;
+    entry.status = changed.length ? 'different' : entry.textStatus;
+  }
+  if (textSame) entry.message = visual.error ? `Same text, but ${look}` : (entry.visual.changed.length ? `Same text, but ${look}` : 'Same text and look');
+  else entry.message = `${entry.textMessage}; ${look}`;
+  return entry;
+}
+
+module.exports = { applyVisual, compareTexts, compareFolders, compareSources, buildPairs, comparePair, pairDetail };

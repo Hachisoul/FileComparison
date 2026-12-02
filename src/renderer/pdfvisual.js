@@ -196,6 +196,37 @@ function differenceCanvas(ca, cb) {
   return out;
 }
 
+/**
+ * Checks two whole PDFs without showing them (used by the bulk check).
+ * Returns { pagesA, pagesB, changed: [page numbers that look different] },
+ * or null when `cancelled()` became true.
+ */
+export async function checkPdfs(bytesA, bytesB, { onPage, cancelled } = {}) {
+  const opened = await Promise.allSettled([openDoc(bytesA), openDoc(bytesB)]);
+  const tasks = opened.filter((o) => o.status === 'fulfilled').map((o) => o.value.task);
+  try {
+    const failed = opened.find((o) => o.status === 'rejected');
+    if (failed) throw failed.reason;
+    const [da, db] = opened.map((o) => o.value.doc);
+    const total = Math.max(da.numPages, db.numPages);
+    const changed = [];
+    for (let n = 1; n <= total; n++) {
+      if (cancelled?.()) return null;
+      const info = await checkPage(da, db, n);
+      if (info.status !== 'same') changed.push(n);
+      onPage?.(n, total);
+    }
+    return { pagesA: da.numPages, pagesB: db.numPages, changed };
+  } finally {
+    for (const t of tasks) t.destroy();
+  }
+}
+
+/** "1, 2, 5" with a cap, for messages. */
+export function pageList(list, max = 12) {
+  return list.length > max ? `${list.slice(0, max).join(', ')} and ${list.length - max} more` : list.join(', ');
+}
+
 function areasText(n) {
   return n === 1 ? '1 changed area' : `${n} changed areas`;
 }
@@ -264,8 +295,7 @@ export class VisualSession {
     } else if (!changed.length) {
       text = this.total === 1 ? 'The page looks the same.' : `All ${this.total} pages look the same.`;
     } else {
-      const list = changed.map((p) => p.n);
-      const shown = list.length > 12 ? `${list.slice(0, 12).join(', ')} and ${list.length - 12} more` : list.join(', ');
+      const shown = pageList(changed.map((p) => p.n));
       text = changed.length === 1 ? `Page ${shown} looks different.` : `${changed.length} pages look different: ${shown}.`;
     }
     if (pagesA !== pagesB) text += ` A has ${pagesA} pages, B has ${pagesB}.`;

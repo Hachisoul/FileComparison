@@ -168,16 +168,18 @@ async function runCompare() {
     if (!results) return;
     state.results = results;
     $('export').disabled = results.length === 0;
-    const diffCount = results.filter((r) => r.status === 'different').length;
-    const missing = results.filter((r) => r.status.startsWith('only')).length;
-    if (results.length === 0) toast('No files found in these folders.');
-    else if (diffCount === 0 && missing === 0) toast(`All ${results.length} files match.`);
     renderFilters();
     renderList();
     const again = prevName && results.find((r) => r.name === prevName);
     const first = again || results.find((r) => r.status === 'different') || results[0];
     if (first) select(first.id);
     else showEmpty();
+    if ($('optVisual').checked) await checkPdfsVisually(results);
+    if (state.results !== results) return;
+    const diffCount = results.filter((r) => r.status === 'different').length;
+    const missing = results.filter((r) => r.status.startsWith('only')).length;
+    if (results.length === 0) toast('No files found in these folders.');
+    else if (diffCount === 0 && missing === 0) toast(`All ${results.length} files match.`);
   } catch (err) {
     toast(String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''), 6000);
   } finally {
@@ -334,6 +336,13 @@ function clearDetail(message) {
   updateNav();
 }
 
+/** Status badge and message for the detail header. */
+function headStatus(r) {
+  const badge = el('span', `badge s-${r.status}`);
+  badge.append(el('span', `dot s-${r.status.startsWith('only') ? 'only' : r.status}`), el('span', null, STATUS_TEXT[r.status]));
+  return [badge, el('span', 'd-msg', r.message)];
+}
+
 let detailToken = 0;
 async function select(id) {
   state.selected = id;
@@ -347,10 +356,7 @@ async function select(id) {
   $('detailView').hidden = false;
   $('dName').textContent = r.name;
   const sub = $('dSub');
-  sub.replaceChildren();
-  const badge = el('span', `badge s-${r.status}`);
-  badge.append(el('span', `dot s-${r.status.startsWith('only') ? 'only' : r.status}`), el('span', null, STATUS_TEXT[r.status]));
-  sub.append(badge, el('span', null, r.message));
+  sub.replaceChildren(...headStatus(r));
   if (r.format) sub.append(el('span', null, `· ${r.format}`));
   if (r.left && r.right) sub.append(el('span', null, `· ${fmtSize(r.left.size)} → ${fmtSize(r.right.size)}`));
   if (r.approximate) sub.append(el('span', null, '· very different files, lines compared in order'));
@@ -367,7 +373,8 @@ async function select(id) {
   updateKindButtons();
   if (!canDiff) return clearDetail(r.message);
   if (pdf && state.pdfKind === 'visual') return showVisual(r, id, ++detailToken);
-  if (r.status === 'identical' && state.view === 'changes') {
+  if ((r.textStatus || r.status) === 'identical' && state.view === 'changes') {
+    if (r.textStatus) return clearDetail('The text is the same. Switch to “Visual” to see how the pages differ, or “Full file” to view the text.');
     return clearDetail(`${r.message}. Switch to “Full file” to view the content.`);
   }
 
@@ -561,6 +568,55 @@ function updatePasteCounts() {
   if (state.mode === 'paste') $('compare').disabled = state.running || (!$('pasteA').value && !$('pasteB').value);
 }
 
+/**
+ * Bulk visual check: draws the pages of every PDF pair and compares how they
+ * look, then updates each entry's status and message.
+ */
+async function checkPdfsVisually(results) {
+  const todo = results.filter((r) => isPdfPair(r) && r.message !== 'Files are identical');
+  if (!todo.length) return;
+  const { checkPdfs } = await import('./pdfvisual.js');
+  const runResults = state.results;
+  const stale = () => state.results !== runResults;
+  $('compare').textContent = 'Checking PDFs…';
+  $('progress').hidden = false;
+  let found = 0;
+  for (let i = 0; i < todo.length; i++) {
+    const r = todo[i];
+    const show = (page, pages) => {
+      $('progressFill').style.width = `${((i + (pages ? page / pages : 0)) / todo.length) * 100}%`;
+      $('progressText').textContent = `Checking PDF pages: file ${i + 1} of ${todo.length}${pages ? `, page ${page} of ${pages}` : ''}`;
+    };
+    show(0, 0);
+    let visual;
+    try {
+      const [a, b] = await Promise.all([api.pdfBytes(r.id, 'left'), api.pdfBytes(r.id, 'right')]);
+      if (stale()) return;
+      visual = (a && b) ? await checkPdfs(a, b, { onPage: show, cancelled: stale }) : { error: 'could not read the files' };
+    } catch (err) {
+      visual = { error: err.message || String(err) };
+    }
+    if (stale() || !visual) return;
+    const updated = await api.setVisual(r.id, visual);
+    if (stale() || !updated) continue;
+    Object.assign(r, updated);
+    if (updated.visual?.changed?.length) found++;
+    renderFilters();
+    renderList();
+    if (state.selected === r.id && state.mode === 'files') {
+      const sub = $('dSub');
+      sub.querySelector('.badge')?.remove();
+      sub.querySelector('.d-msg')?.remove();
+      sub.prepend(...headStatus(r));
+    }
+  }
+  $('progressFill').style.width = '100%';
+  $('progressText').textContent = found
+    ? `${found} of ${todo.length} PDF${todo.length === 1 ? '' : 's'} look different`
+    : `All ${todo.length} PDF${todo.length === 1 ? '' : 's'} look the same`;
+  await new Promise((res) => setTimeout(res, 1500));
+}
+
 function setMode(mode) {
   state.mode = mode;
   document.body.classList.toggle('paste-mode', mode === 'paste');
@@ -681,7 +737,7 @@ $('search').addEventListener('input', (e) => {
   state.query = e.target.value;
   renderList();
 });
-for (const id of ['optWs', 'optCase', 'optHeader', 'optRecursive']) {
+for (const id of ['optWs', 'optCase', 'optHeader', 'optRecursive', 'optVisual']) {
   $(id).addEventListener('change', () => {
     if (state.mode === 'paste') { if (state.pasteResult) runPasteCompare(); }
     else if (state.results.length) runCompare();

@@ -3,7 +3,7 @@
 const path = require('path');
 const fs = require('fs/promises');
 const { app, BrowserWindow, dialog, ipcMain, shell, Menu } = require('electron');
-const { compareSources, pairDetail, compareTexts } = require('../core/compare');
+const { compareSources, pairDetail, compareTexts, applyVisual } = require('../core/compare');
 const { buildCsv } = require('../core/csv');
 
 let win = null;
@@ -190,6 +190,14 @@ ipcMain.handle('pdf-bytes', async (_e, id, side) => {
   const file = side === 'left' ? entry?.left : side === 'right' ? entry?.right : null;
   if (!file || path.extname(file.path).toLowerCase() !== '.pdf') return null;
   return fs.readFile(file.path);
+});
+
+/** Stores the visual check of a PDF pair from the bulk run; returns the updated entry. */
+ipcMain.handle('set-visual', async (_e, id, visual) => {
+  const entry = lastRun?.results[id];
+  if (!entry?.left || !entry?.right || !visual || typeof visual !== 'object') return null;
+  if (path.extname(entry.left.path).toLowerCase() !== '.pdf' || path.extname(entry.right.path).toLowerCase() !== '.pdf') return null;
+  return applyVisual(entry, visual);
 });
 
 ipcMain.handle('export-csv', async () => {
