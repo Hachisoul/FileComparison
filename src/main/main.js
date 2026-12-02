@@ -5,6 +5,7 @@ const fs = require('fs/promises');
 const { app, BrowserWindow, dialog, ipcMain, shell, Menu } = require('electron');
 const { compareSources, pairDetail, compareTexts, applyVisual } = require('../core/compare');
 const { buildCsv } = require('../core/csv');
+const { binaryDiff } = require('../core/binary');
 
 let win = null;
 let lastRun = null; // { left, right, opts, results }
@@ -190,6 +191,15 @@ ipcMain.handle('pdf-bytes', async (_e, id, side) => {
   const file = side === 'left' ? entry?.left : side === 'right' ? entry?.right : null;
   if (!file || path.extname(file.path).toLowerCase() !== '.pdf') return null;
   return fs.readFile(file.path);
+});
+
+/** Byte-by-byte comparison of a PDF pair from the last run, for the Binary view. */
+ipcMain.handle('binary-detail', async (_e, id) => {
+  const entry = lastRun?.results[id];
+  if (!entry?.left || !entry?.right) return null;
+  if (path.extname(entry.left.path).toLowerCase() !== '.pdf' || path.extname(entry.right.path).toLowerCase() !== '.pdf') return null;
+  const [a, b] = await Promise.all([fs.readFile(entry.left.path), fs.readFile(entry.right.path)]);
+  return binaryDiff(a, b);
 });
 
 /** Stores the visual check of a PDF pair from the bulk run; returns the updated entry. */

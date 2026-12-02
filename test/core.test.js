@@ -212,3 +212,20 @@ test('applyVisual marks same-text PDFs that look different', () => {
   applyVisual(bad, { error: 'broken' });
   assert.equal(bad.status, 'identical');
 });
+
+test('binaryDiff finds the differing places', () => {
+  const { binaryDiff } = require('../src/core/binary');
+  const a = Buffer.from('%PDF-1.7 hello world, this is page one....');
+  const b = Buffer.from('%PDF-1.7 hello WORLD, this is page one....!!');
+  const d = binaryDiff(a, b);
+  assert.equal(d.identical, false);
+  assert.equal(d.firstDiff, 15);
+  assert.equal(d.diffBytes, 5 + 2);
+  assert.equal(d.placeCount, 2);
+  assert.deepEqual([d.places[0].start, d.places[0].end], [15, 20]);
+  assert.equal(d.places[1].tail, true);
+  assert.equal(d.places[0].rows[0].off, 0);
+  assert.equal(d.places[0].rows[0].a.length, 16);
+  assert.equal(binaryDiff(a, Buffer.from(a)).identical, true);
+  assert.match(d.sha256A, /^[0-9a-f]{64}$/);
+});
