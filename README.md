@@ -13,6 +13,7 @@ BulkCheck is a Windows desktop app that compares two folders, two files, or a se
   - Files against a folder: each file is compared with the same-named file in the folder, and the rest of the folder is ignored.
 - **Paste text mode**: switch to **Paste text**, paste or type text into the A and B boxes, and press **Compare** (or Ctrl+Enter) to see the differences side by side. No files needed.
 - **Handles 50+ files at once**: the summary list shows how many files are Different, Identical, Missing from one side, or Skipped.
+- **File N / total** next to the file name shows where the open file is in the list (as currently filtered); the ‹ › buttons (or ↑ / ↓) open the previous or next file.
 - **Side-by-side view** with line numbers, changed lines highlighted and the exact changed characters marked. Use "Changes only" or "Full file", and jump between changes with **Prev / Next** (or the `P` / `N` keys).
 - **Supported formats**
   - Any text file: `.txt`, `.csv`, `.json`, `.xml`, `.html`, `.log`, `.ini`, `.sql`, `.md`, source code and so on (UTF-8, UTF-16 and Windows-1252 encodings).

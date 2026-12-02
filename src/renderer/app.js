@@ -253,6 +253,20 @@ function renderList() {
     frag.append(li);
   }
   list.append(frag);
+  updateFilePos();
+}
+
+/** "File 3 / 12" for the file shown, counted in the list as filtered now. */
+function updateFilePos() {
+  const box = $('dPos');
+  if (state.mode !== 'files' || state.selected == null || !state.results[state.selected]) { box.hidden = true; return; }
+  let items = visibleResults();
+  let idx = items.findIndex((r) => r.id === state.selected);
+  if (idx < 0) { items = state.results; idx = state.selected; }
+  box.hidden = false;
+  $('dPosText').textContent = `File ${idx + 1} / ${items.length}`;
+  $('prevFile').disabled = idx <= 0;
+  $('nextFile').disabled = idx >= items.length - 1;
 }
 
 function moveSelection(delta) {
@@ -352,6 +366,7 @@ async function select(id) {
 
   const r = state.results[id];
   stopVisual();
+  updateFilePos();
   $('empty').hidden = true;
   $('detailView').hidden = false;
   $('dName').textContent = r.name;
@@ -657,6 +672,7 @@ function showPasteResult() {
   const status = changed === 0 ? 'identical' : 'different';
   $('detailView').hidden = false;
   $('dName').textContent = 'Pasted text';
+  $('dPos').hidden = true;
   $('kindSeg').hidden = true;
   $('visModeSeg').hidden = true;
   const sub = $('dSub');
@@ -727,6 +743,8 @@ function setVisMode(mode) {
   state.visMode = mode;
   if (state.selected != null) select(state.selected);
 }
+$('prevFile').addEventListener('click', () => moveSelection(-1));
+$('nextFile').addEventListener('click', () => moveSelection(1));
 $('kindText').addEventListener('click', () => setPdfKind('text'));
 $('kindVisual').addEventListener('click', () => setPdfKind('visual'));
 $('visSide').addEventListener('click', () => setVisMode('side'));

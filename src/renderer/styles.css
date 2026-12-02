@@ -336,3 +336,12 @@ body.paste-mode .paste-panel {
 .vis-legend .k-a::before { background: rgb(222, 38, 38); }
 .vis-legend .k-b::before { background: rgb(22, 150, 60); }
 .vis-legend .k-c::before { background: rgb(240, 140, 0); }
+
+/* ---------- File N / total ---------- */
+.title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.title-row h2 { min-width: 0; }
+.file-pos { flex: none; display: flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.file-pos span { padding: 0 6px; white-space: nowrap; }
+.file-pos button { border: 0; background: transparent; color: var(--text); width: 22px; height: 22px; font-size: 15px; line-height: 1; cursor: pointer; border-radius: 5px; }
+.file-pos button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+.file-pos button:disabled { opacity: 0.35; cursor: default; }
