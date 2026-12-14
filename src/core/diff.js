@@ -113,20 +113,53 @@ function statsOf(rows) {
 }
 
 /**
- * Character-level highlight for a modified line pair.
- * Returns { left: [[text, changed]], right: [[text, changed]] }.
+ * Character- or word-level highlight for a modified line pair.
+ * Returns { left: [[text, changed]], right: [[text, changed]] }, or nulls when
+ * the whole line should simply be shown as changed.
+ *
+ * Character level is tried first, because it pins down small edits exactly
+ * ("abc" vs "abcfffg" marks only "fffg"). When that would scatter single
+ * letters across the line, whole words are compared instead. Only lines that
+ * share no words at all are left as wholly changed.
  */
 function inlineDiff(lt, rt) {
+  lt = lt ?? '';
+  rt = rt ?? '';
   if (lt.length + rt.length > 4000) {
     return { left: null, right: null }; // the whole row is already marked as changed
   }
-  const parts = lt.length + rt.length > 600 ? Diff.diffWordsWithSpace(lt, rt) : Diff.diffChars(lt, rt);
-  // Lines that share little are shown as wholly changed instead of a confetti of highlights.
+  if (!lt.length || !rt.length) {
+    return { left: null, right: null }; // one side is empty: the whole line is the change
+  }
+  if (lt.length + rt.length <= 600) {
+    const chars = Diff.diffChars(lt, rt);
+    if (readableChars(chars, lt, rt)) return split(chars);
+  }
+  const words = Diff.diffWordsWithSpace(lt, rt);
+  if (words.some((p) => !p.added && !p.removed && /\S/.test(p.value))) return split(words);
+  return { left: null, right: null }; // the whole row is already marked as changed
+}
+
+/** True when a character diff reads as a few clear edits rather than confetti. */
+function readableChars(parts, lt, rt) {
   const common = parts.reduce((n, p) => (p.added || p.removed ? n : n + p.value.length), 0);
   const chunks = parts.filter((p) => p.added || p.removed).length;
-  if (common < Math.max(lt.length, rt.length) * 0.6 || chunks > 8) {
-    return { left: null, right: null }; // the whole row is already marked as changed
+  const shorter = Math.min(lt.length, rt.length);
+  const longer = Math.max(lt.length, rt.length);
+  // One or two edits (text added, removed or replaced in one place) are always clear,
+  // as long as most of the shorter line is kept.
+  if (chunks <= 2 && common >= shorter * 0.5) return true;
+  if (chunks > 8 || common < longer * 0.6) return false;
+  // Stray one- or two-letter matches between edits ("1|0|0" vs "25|0") are noise:
+  // whole words read better there.
+  for (let k = 1; k < parts.length - 1; k++) {
+    const p = parts[k];
+    if (!p.added && !p.removed && p.value.length < 3) return false;
   }
+  return true;
+}
+
+function split(parts) {
   const left = [];
   const right = [];
   for (const p of parts) {
