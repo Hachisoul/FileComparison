@@ -247,7 +247,17 @@ test('inlineDiff marks only the changed characters within a line', () => {
   assert.deepEqual(changed(hl.left), ['100', 'USD']);
   assert.deepEqual(changed(hl.right), ['250', 'EUR']);
 
-  // Lines with nothing in common are shown as wholly changed.
-  assert.equal(inlineDiff('hello world', 'goodbye moon').left, null);
-  assert.equal(inlineDiff('abcdef', '').left, null);
+  // Differences are always marked, even when the lines share nothing.
+  hl = inlineDiff('hello world', 'goodbye moon');
+  assert.deepEqual(changed(hl.left), ['hello', 'world']);
+  assert.deepEqual(changed(hl.right), ['goodbye', 'moon']);
+  hl = inlineDiff('abcdef', '');
+  assert.deepEqual(changed(hl.left), ['abcdef']);
+  assert.deepEqual(hl.right, []);
+
+  // Very long lines still get their changed middle marked.
+  const long = 'x'.repeat(3000);
+  hl = inlineDiff(long + 'AAA' + long, long + 'BBBB' + long);
+  assert.deepEqual(changed(hl.left), ['AAA']);
+  assert.deepEqual(changed(hl.right), ['BBBB']);
 });

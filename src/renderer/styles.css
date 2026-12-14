@@ -16,7 +16,7 @@
   --err: #cf3b3b;
 
   --mod-bg: #fff4dc;
-  --mod-hl: #ffc247;
+  --mod-hl: #ffa726;
   --del-bg: #ffe9e9;
   --del-hl: #ffb7b7;
   --add-bg: #e5f7ea;
@@ -47,7 +47,7 @@
     --err: #ff6b6b;
 
     --mod-bg: #3a3017;
-    --mod-hl: #8a6a10;
+    --mod-hl: #b8860b;
     --del-bg: #3d1f22;
     --del-hl: #73323a;
     --add-bg: #17351f;
@@ -227,7 +227,7 @@ button { font: inherit; color: inherit; }
 .code { padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.55em; tab-size: 4; }
 .code.r, .ln.r { border-left: 1px solid var(--border); }
 .row.mod .code { background: var(--mod-bg); }
-.row.mod .code mark { background: var(--mod-hl); color: inherit; border-radius: 2px; }
+.row.mod .code mark { background: var(--mod-hl); color: inherit; border-radius: 2px; font-weight: 600; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35); }
 .row.del .code.l { background: var(--del-bg); }
 .row.add .code.r { background: var(--add-bg); }
 .row.del .code.r, .row.add .code.l { background: var(--empty-bg); background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--border) 6px 7px); }
