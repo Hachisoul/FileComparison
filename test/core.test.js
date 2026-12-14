@@ -229,3 +229,35 @@ test('binaryDiff finds the differing places', () => {
   assert.equal(binaryDiff(a, Buffer.from(a)).identical, true);
   assert.match(d.sha256A, /^[0-9a-f]{64}$/);
 });
+
+test('inlineDiff marks only the changed characters within a line', () => {
+  const { inlineDiff } = require('../src/core/diff');
+  const changed = (segs) => segs.filter(([, c]) => c).map(([t]) => t);
+
+  // Text added at the end: only the new part is marked, even though it is longer than what is kept.
+  let hl = inlineDiff('abc', 'abcfffg');
+  assert.deepEqual(changed(hl.left), []);
+  assert.deepEqual(changed(hl.right), ['fffg']);
+
+  hl = inlineDiff('abcdefghijk', 'abc');
+  assert.deepEqual(changed(hl.left), ['defghijk']);
+
+  // Scattered edits fall back to whole words instead of stray letters.
+  hl = inlineDiff('price = 100 USD', 'price = 250 EUR');
+  assert.deepEqual(changed(hl.left), ['100', 'USD']);
+  assert.deepEqual(changed(hl.right), ['250', 'EUR']);
+
+  // Differences are always marked, even when the lines share nothing.
+  hl = inlineDiff('hello world', 'goodbye moon');
+  assert.deepEqual(changed(hl.left), ['hello', 'world']);
+  assert.deepEqual(changed(hl.right), ['goodbye', 'moon']);
+  hl = inlineDiff('abcdef', '');
+  assert.deepEqual(changed(hl.left), ['abcdef']);
+  assert.deepEqual(hl.right, []);
+
+  // Very long lines still get their changed middle marked.
+  const long = 'x'.repeat(3000);
+  hl = inlineDiff(long + 'AAA' + long, long + 'BBBB' + long);
+  assert.deepEqual(changed(hl.left), ['AAA']);
+  assert.deepEqual(changed(hl.right), ['BBBB']);
+});
